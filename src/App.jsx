@@ -1,14 +1,13 @@
 import { useState, useMemo } from "react";
-import { D } from "./data/consultants";
-import { SCORES_DATA } from "./data/scores";
-import { MONTHS } from "./constants";
 import { tabStyle, pill, filterPill } from "./utils/styles";
+import { usePersistedData, deriveMonths } from "./hooks/usePersistedData";
 import KPIs from "./components/KPIs";
 import ConvChart from "./components/ConvChart";
 import StatsTable from "./components/StatsTable";
 import PConvTable from "./components/PConvTable";
 import ScoresTab from "./components/ScoresTab";
 import ForecastTab from "./components/ForecastTab";
+import DataUpload from "./components/DataUpload";
 
 const ANALYTICS_TABS = [
   { key: "conv", label: "Конверсия" },
@@ -29,7 +28,23 @@ export default function App() {
   const [subTab, setSubTab] = useState("conv");
   const [filter, setFilter] = useState("all");
 
-  const showFilter = mainTab === "analytics" ? subTab !== "scores" : true;
+  const {
+    consultants,
+    histHot,
+    histCold,
+    scores,
+    setConsultants,
+    setHistHot,
+    setHistCold,
+    setScores,
+    resetToDefaults,
+    isCustom,
+  } = usePersistedData();
+
+  const months = useMemo(() => deriveMonths(consultants), [consultants]);
+
+  const showFilter =
+    mainTab === "analytics" ? subTab !== "scores" : mainTab === "forecast";
 
   return (
     <div style={{ maxWidth: 1200, margin: "0 auto", padding: "16px 20px" }}>
@@ -47,6 +62,9 @@ export default function App() {
             </button>
             <button style={tabStyle(mainTab === "forecast")} onClick={() => setMainTab("forecast")}>
               Прогноз
+            </button>
+            <button style={tabStyle(mainTab === "data")} onClick={() => setMainTab("data")}>
+              Данные
             </button>
           </div>
 
@@ -78,28 +96,41 @@ export default function App() {
       {mainTab === "analytics" && (
         <>
           {subTab !== "scores" && (
-            <KPIs data={D} filter={filter} months={MONTHS} />
+            <KPIs data={consultants} filter={filter} months={months} />
           )}
           {subTab === "conv" && (
-            <ConvChart data={D} filter={filter} months={MONTHS} />
+            <ConvChart data={consultants} filter={filter} months={months} />
           )}
           {subTab === "teams" && (
-            <StatsTable data={D} filter={filter} months={MONTHS} mode="teams" />
+            <StatsTable data={consultants} filter={filter} months={months} mode="teams" />
           )}
           {subTab === "consultants" && (
-            <StatsTable data={D} filter={filter} months={MONTHS} mode="consultants" />
+            <StatsTable data={consultants} filter={filter} months={months} mode="consultants" />
           )}
           {subTab === "pconv" && (
-            <PConvTable data={D} />
+            <PConvTable data={consultants} />
           )}
           {subTab === "scores" && (
-            <ScoresTab data={D} scoresData={SCORES_DATA} />
+            <ScoresTab data={consultants} scoresData={scores} />
           )}
         </>
       )}
 
       {mainTab === "forecast" && (
-        <ForecastTab filter={filter} />
+        <ForecastTab filter={filter} histHot={histHot} histCold={histCold} />
+      )}
+
+      {mainTab === "data" && (
+        <DataUpload
+          consultants={consultants}
+          setConsultants={setConsultants}
+          setHistHot={setHistHot}
+          setHistCold={setHistCold}
+          scores={scores}
+          setScores={setScores}
+          resetToDefaults={resetToDefaults}
+          isCustom={isCustom}
+        />
       )}
     </div>
   );

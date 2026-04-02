@@ -1,5 +1,4 @@
 import { useState, useMemo } from "react";
-import { HIST_HOT, HIST_COLD } from "../data/meetings";
 import { DEFAULT_SCENARIOS, FORECAST_MONTHS, MNS } from "../constants";
 import { addMo, fmL } from "../utils/dateUtils";
 import { card, kpiCard } from "../utils/styles";
@@ -54,7 +53,7 @@ function calcForecast(histData, futureMeetings, conv, cycle, seasonality) {
   return totals;
 }
 
-function computeForecast(scenario, filter) {
+function computeForecast(scenario, filter, histHot, histCold) {
   const {
     hotConv, coldConv,
     hotMeetings, coldMeetings,
@@ -66,12 +65,12 @@ function computeForecast(scenario, filter) {
   FORECAST_MONTHS.forEach((m) => (totals[m] = 0));
 
   if (filter === "all" || filter === "hot") {
-    const hotTotals = calcForecast(HIST_HOT, hotMeetings, hotConv, hotCycle, seasonality);
+    const hotTotals = calcForecast(histHot, hotMeetings, hotConv, hotCycle, seasonality);
     FORECAST_MONTHS.forEach((m) => (totals[m] += hotTotals[m]));
   }
 
   if (filter === "all" || filter === "cold") {
-    const coldTotals = calcForecast(HIST_COLD, coldMeetings, coldConv, coldCycle, seasonality);
+    const coldTotals = calcForecast(histCold, coldMeetings, coldConv, coldCycle, seasonality);
     FORECAST_MONTHS.forEach((m) => (totals[m] += coldTotals[m]));
   }
 
@@ -82,7 +81,7 @@ function getTotalSales(forecast) {
   return Object.values(forecast).reduce((a, b) => a + b, 0);
 }
 
-export default function ForecastTab({ filter }) {
+export default function ForecastTab({ filter, histHot, histCold }) {
   const [activeScenario, setActiveScenario] = useState("realistic");
   const [scenarios, setScenarios] = useState(copyScenarios);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -94,10 +93,10 @@ export default function ForecastTab({ filter }) {
   const forecasts = useMemo(() => {
     const result = {};
     for (const key of Object.keys(scenarios)) {
-      result[key] = computeForecast(scenarios[key], filter);
+      result[key] = computeForecast(scenarios[key], filter, histHot, histCold);
     }
     return result;
-  }, [scenarios, filter]);
+  }, [scenarios, filter, histHot, histCold]);
 
   const activeForecast = forecasts[activeScenario];
 
@@ -543,8 +542,8 @@ export default function ForecastTab({ filter }) {
           Цикл холодных: [{scenario.coldCycle.join(", ")}]% (сумма {cycleSum(scenario.coldCycle)}%).
         </div>
         <div>
-          Методология: учитываются хвосты исторических встреч (с {Object.keys(HIST_HOT)[0]} по{" "}
-          {Object.keys(HIST_HOT).at(-1)}) и будущие встречи за каждый прогнозный месяц.
+          Методология: учитываются хвосты исторических встреч (с {Object.keys(histHot)[0]} по{" "}
+          {Object.keys(histHot).at(-1)}) и будущие встречи за каждый прогнозный месяц.
           Сезонность применяется к целевому месяцу закрытия сделки.
           {filter !== "all" && ` Фильтр: только ${filter === "hot" ? "горячие" : "холодные"} встречи.`}
         </div>

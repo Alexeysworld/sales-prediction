@@ -1,0 +1,43 @@
+:root {
+  --color-text-primary: #1a1a2e;
+  --color-text-secondary: #6b7280;
+  --color-background-primary: #ffffff;
+  --color-background-secondary: #f8f9fa;
+  --color-border-tertiary: #e5e7eb;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-text-primary: #f0f0f5;
+    --color-text-secondary: #9ca3af;
+    --color-background-primary: #1a1a2e;
+    --color-background-secondary: #252540;
+    --color-border-tertiary: #374151;
+  }
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--color-background-secondary);
+  color: var(--color-text-primary);
+  line-height: 1.5;
+}
+
+button {
+  font-family: inherit;
+}
+
+input[type="number"] {
+  font-family: inherit;
+}
+
+table {
+  border-collapse: collapse;
+}

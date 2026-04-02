@@ -16,46 +16,36 @@ const NAME_MAP = {
   "KOVALEV VASILII": "Василий Ковалёв",
 };
 
-// Reverse map for lookup
-const REVERSE_NAME_MAP = {};
-Object.entries(NAME_MAP).forEach(([lat, rus]) => {
-  REVERSE_NAME_MAP[rus] = lat;
-});
-
-const TEAM_PATTERN = /MS([1-3])/;
-
 /**
  * Parse a consultant PDF (all meetings+sales or hot meetings+sales).
- * Returns { consultants: { "Name": { team, meetings: {}, sales: {} } }, warnings: [] }
- *
- * The PDF has blocks like:
- *   MS1 Встречи Артур Саидов     (or "MS1 Горячие встречи Артур Саидов")
- *   CUSTOM PERIOD SG-СЕГМЕНТ ARTUR SAIDOV 385
- *   {month labels}
- *   {values}
- *   MS1 Продажи из встреч Артур Саидов  (or "Горячие продажи из встреч")
- *   ...
+ * Returns { consultants: { "Name": { team, meetings: {}, sales: {} } }, warnings: [], rawText: string }
  */
 export async function parseConsultantPdf(file, isHot = false) {
   const text = await extractTextFromPdf(file);
   const warnings = [];
   const consultants = {};
 
-  // Split text into tokens
-  const tokens = text.split(/\s+/).filter(Boolean);
+  // Log raw text for debugging
+  console.log("[PDF Parser] Raw text (first 2000 chars):", text.substring(0, 2000));
+  console.log("[PDF Parser] Full text length:", text.length);
 
-  // Find consultant blocks by scanning for known patterns
-  const meetingPrefix = isHot ? "Горячие встречи" : "Встречи";
-  const salesPrefix = isHot ? "Горячие продажи из встреч" : "Продажи из встреч";
-
-  // Strategy: find each Latin name in the text and extract numbers after it
-  // The PDF text appears as: MS{N} {type} {RussianName} CUSTOM PERIOD SG-СЕГМЕНТ {LATIN_NAME} {total} {values...}
-
+  // Find all Latin names present in the text
+  const foundNames = [];
   for (const [latinName, russianName] of Object.entries(NAME_MAP)) {
-    // Find meetings block
-    const meetingsData = extractValues(text, latinName, meetingPrefix, russianName, warnings);
-    const salesData = extractValues(text, latinName, salesPrefix, russianName, warnings);
+    if (text.toUpperCase().includes(latinName)) {
+      foundNames.push({ latinName, russianName });
+    }
+  }
+  console.log("[PDF Parser] Found names:", foundNames.map(n => n.russianName));
+
+  // Split text into sections per consultant
+  // Each section starts with a team + type header like "MS1 Встречи ..." or contains "CUSTOM PERIOD"
+  for (const [latinName, russianName] of Object.entries(NAME_MAP)) {
     const team = extractTeam(text, russianName);
+
+    // Try multiple strategies to find meetings data
+    const meetingsData = extractValuesMultiStrategy(text, latinName, russianName, isHot ? "hot_meetings" : "meetings", warnings);
+    const salesData = extractValuesMultiStrategy(text, latinName, russianName, isHot ? "hot_sales" : "sales", warnings);
 
     if (meetingsData || salesData) {
       consultants[russianName] = {
@@ -66,121 +56,204 @@ export async function parseConsultantPdf(file, isHot = false) {
     }
   }
 
-  // Check for unrecognized names
-  const allLatinNames = Object.keys(NAME_MAP).map((n) => n.toUpperCase());
-  const textUpper = text.toUpperCase();
-  // Try to find any CUSTOM PERIOD blocks with unknown names
-  const customPeriodRegex = /CUSTOM\s+PERIOD\s+SG-СЕГМЕНТ\s+([A-Z\s]+?)\s+\d/gi;
-  let match;
-  while ((match = customPeriodRegex.exec(text)) !== null) {
-    const found = match[1].trim().toUpperCase();
-    if (!allLatinNames.some((n) => found.includes(n))) {
-      warnings.push(`Неизвестный консультант: ${match[1].trim()}`);
-    }
+  console.log("[PDF Parser] Parsed consultants:", Object.keys(consultants));
+  for (const [name, data] of Object.entries(consultants)) {
+    const mCount = Object.values(data.meetings).filter(v => v > 0).length;
+    const sCount = Object.values(data.sales).filter(v => v > 0).length;
+    console.log(`  ${name}: ${mCount} months with meetings, ${sCount} months with sales`);
   }
 
-  return { consultants, warnings };
+  return { consultants, warnings, rawText: text };
 }
 
 function extractTeam(text, russianName) {
-  // Find "MS{N} ... {russianName}" pattern
   const escaped = russianName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`(MS[1-3])\\s+(?:Горячие\\s+)?(?:Встречи|Продажи).*?${escaped}`, "i");
+  const regex = new RegExp(`(MS[1-3])\\s+(?:Горячие\\s+)?(?:Встречи|Продажи)[^\\n]*?${escaped}`, "i");
   const match = text.match(regex);
-  return match ? match[1] : null;
+  if (match) return match[1];
+
+  // Also try: russianName appears near MS{N}
+  const nearbyRegex = new RegExp(`(MS[1-3])[^]{0,100}${escaped}`, "i");
+  const nearbyMatch = text.match(nearbyRegex);
+  return nearbyMatch ? nearbyMatch[1] : null;
 }
 
-function extractValues(text, latinName, typePrefix, russianName, warnings) {
-  // Look for the Latin name in context of CUSTOM PERIOD, then extract numbers after it
-  // Pattern: ... {typePrefix} {russianName} ... CUSTOM PERIOD SG-СЕГМЕНТ {LATIN_NAME} {total} ... {numbers}
+/**
+ * Try multiple strategies to extract values for a consultant.
+ * type: "meetings" | "sales" | "hot_meetings" | "hot_sales"
+ */
+function extractValuesMultiStrategy(text, latinName, russianName, type, warnings) {
+  const isHot = type.startsWith("hot_");
+  const isSales = type.includes("sales");
 
-  // Find the block starting from the type prefix and Russian name
+  // Strategy 1: Find via Russian header + Latin name in CUSTOM PERIOD line
+  const typeLabels = getTypeLabels(isHot, isSales);
+  for (const typeLabel of typeLabels) {
+    const result = extractViaHeaderAndLatinName(text, latinName, russianName, typeLabel, warnings);
+    if (result && Object.keys(result).length > 0) {
+      console.log(`[PDF Parser] Strategy 1 (header+latin) worked for ${russianName} ${type}`);
+      return result;
+    }
+  }
+
+  // Strategy 2: Find Latin name, then extract numbers after it
+  const result2 = extractViaLatinNameOnly(text, latinName, russianName, type, warnings);
+  if (result2 && Object.keys(result2).length > 0) {
+    console.log(`[PDF Parser] Strategy 2 (latin-only) worked for ${russianName} ${type}`);
+    return result2;
+  }
+
+  // Strategy 3: Find Russian name in context
+  const result3 = extractViaRussianName(text, russianName, type, warnings);
+  if (result3 && Object.keys(result3).length > 0) {
+    console.log(`[PDF Parser] Strategy 3 (russian-name) worked for ${russianName} ${type}`);
+    return result3;
+  }
+
+  return null;
+}
+
+function getTypeLabels(isHot, isSales) {
+  if (isHot && isSales) return ["Горячие продажи из встреч", "Горячие продажи", "Hot sales"];
+  if (isHot && !isSales) return ["Горячие встречи", "Hot meetings"];
+  if (!isHot && isSales) return ["Продажи из встреч", "Продажи", "Sales"];
+  return ["Встречи", "Meetings"];
+}
+
+// Strategy 1: header + CUSTOM PERIOD + latin name
+function extractViaHeaderAndLatinName(text, latinName, russianName, typeLabel, warnings) {
   const escaped = russianName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const typeEscaped = typePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const typeEscaped = typeLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // Try: "{typeLabel} {russianName} ... {LATIN_NAME} {total}"
   const blockRegex = new RegExp(
-    `${typeEscaped}\\s+${escaped}.*?${latinName.replace(/\s+/g, "\\s+")}\\s+(\\d+)`,
+    `${typeEscaped}[^]*?${escaped}[^]*?${latinName.replace(/\s+/g, "[\\s]+")}\\s+(\\d+)`,
     "is"
   );
   const blockMatch = text.match(blockRegex);
   if (!blockMatch) return null;
 
-  // After the total number, extract all subsequent numbers until we hit a non-number pattern
-  // that looks like a new section header
   const afterTotal = text.substring(blockMatch.index + blockMatch[0].length);
+  return parseNumbersFromText(afterTotal);
+}
 
-  // Extract numbers - these are the monthly values
-  // They appear after month labels. We need to find a sequence of integers.
-  const numberSequence = extractNumberSequence(afterTotal, MONTHS.length);
+// Strategy 2: find all occurrences of the latin name and look at numbers nearby
+function extractViaLatinNameOnly(text, latinName, russianName, type, warnings) {
+  const isSales = type.includes("sales");
+  const isHot = type.startsWith("hot_");
 
-  if (!numberSequence || numberSequence.length === 0) {
-    warnings.push(`Не удалось извлечь значения для ${russianName} (${typePrefix})`);
-    return null;
+  // Find the latin name occurrence that's in the right context
+  const upperText = text.toUpperCase();
+  const upperLatin = latinName.toUpperCase();
+
+  let searchFrom = 0;
+  const occurrences = [];
+  while (true) {
+    const idx = upperText.indexOf(upperLatin, searchFrom);
+    if (idx === -1) break;
+    occurrences.push(idx);
+    searchFrom = idx + upperLatin.length;
   }
 
-  if (numberSequence.length !== MONTHS.length) {
-    warnings.push(
-      `${russianName} (${typePrefix}): ожидалось ${MONTHS.length} значений, получено ${numberSequence.length}`
-    );
+  // Each consultant appears multiple times (meetings + sales sections)
+  // For "meetings" we want the 1st occurrence, for "sales" the 2nd
+  // For hot PDFs it's the same pattern
+  const targetIdx = isSales ? 1 : 0;
+  if (occurrences.length <= targetIdx) return null;
+
+  const startIdx = occurrences[targetIdx] + upperLatin.length;
+  const afterName = text.substring(startIdx);
+
+  // Skip the total number (first number right after name) then get sequence
+  const firstNumMatch = afterName.match(/\s+(\d+)/);
+  if (!firstNumMatch) return null;
+
+  const afterFirstNum = afterName.substring(firstNumMatch.index + firstNumMatch[0].length);
+  return parseNumbersFromText(afterFirstNum);
+}
+
+// Strategy 3: find Russian name in specific context
+function extractViaRussianName(text, russianName, type, warnings) {
+  const isSales = type.includes("sales");
+  const isHot = type.startsWith("hot_");
+  const escaped = russianName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // Match pattern like "Встречи {name}" or "Продажи из встреч {name}"
+  const labels = getTypeLabels(isHot, isSales);
+  for (const label of labels) {
+    const labelEscaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`${labelEscaped}\\s+${escaped}`, "i");
+    const match = text.match(regex);
+    if (!match) continue;
+
+    // Look for numbers after this match (skip month labels and header text)
+    const afterMatch = text.substring(match.index + match[0].length);
+    const result = parseNumbersFromText(afterMatch);
+    if (result && Object.keys(result).length > 0) return result;
   }
 
+  return null;
+}
+
+/**
+ * Extract a sequence of integers from text, mapping them to MONTHS.
+ * Skips month labels (like окт'24), percentage signs, etc.
+ */
+function parseNumbersFromText(text) {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const numbers = [];
+  let startedNumbers = false;
+  let skippedTokens = 0;
+
+  for (const token of tokens) {
+    // Stop conditions: new section header
+    if (/^(MS[1-3])\b/i.test(token) && startedNumbers) break;
+    if (/^(CUSTOM)\b/i.test(token) && startedNumbers) break;
+
+    // Skip month labels like "окт'24", "ноя", "дек'24", etc.
+    if (/^[а-яА-Яa-zA-Z]/.test(token)) {
+      if (startedNumbers) {
+        skippedTokens++;
+        if (skippedTokens > 5) break; // Too many non-numbers, probably new section
+      }
+      continue;
+    }
+
+    // Skip tokens that contain % or other non-numeric chars
+    if (/[%,.]/.test(token)) continue;
+
+    // Check if it's an integer
+    const num = parseInt(token, 10);
+    if (!isNaN(num) && num >= 0 && /^\d+$/.test(token)) {
+      numbers.push(num);
+      startedNumbers = true;
+      skippedTokens = 0;
+    } else if (startedNumbers) {
+      skippedTokens++;
+      if (skippedTokens > 3) break;
+    }
+
+    if (numbers.length >= MONTHS.length) break;
+  }
+
+  if (numbers.length === 0) return null;
+
+  // Map to MONTHS
   const result = {};
-  const len = Math.min(numberSequence.length, MONTHS.length);
+  const len = Math.min(numbers.length, MONTHS.length);
   for (let i = 0; i < len; i++) {
-    result[MONTHS[i]] = numberSequence[i];
+    result[MONTHS[i]] = numbers[i];
   }
   return result;
 }
 
-function extractNumberSequence(text, expectedCount) {
-  // Skip month labels and extract integers
-  // Month labels look like: окт'24 ноя'24 дек'24 ...
-  // Then values follow as integers
-
-  const tokens = text.split(/\s+/).filter(Boolean);
-  const numbers = [];
-  let startedNumbers = false;
-
-  for (const token of tokens) {
-    // Skip month labels like окт'24, ноя'24, etc.
-    if (/^[а-яА-Яa-zA-Z]/.test(token) && !startedNumbers) continue;
-
-    // Check if it's a number
-    const num = parseInt(token, 10);
-    if (!isNaN(num) && num >= 0 && String(num) === token) {
-      numbers.push(num);
-      startedNumbers = true;
-    } else if (startedNumbers) {
-      // Hit a non-number after we started collecting — might be done
-      // But could also be a month label in between (skip those)
-      if (/^[а-яА-Яa-zA-Z]/.test(token)) {
-        // Could be next section header — check if it's a known header word
-        if (/^(MS|CUSTOM|Встречи|Продажи|Горячие|Холодные|SG)/i.test(token)) {
-          break;
-        }
-        // Otherwise skip (might be month label embedded)
-        continue;
-      }
-      // Non-integer number or other token
-      break;
-    }
-
-    if (numbers.length >= expectedCount) break;
-  }
-
-  return numbers;
-}
-
 /**
  * Merge parsed PDF data into the existing D array format.
- * allParsed = result from all meetings PDF
- * hotParsed = result from hot meetings PDF
- * existingD = current D array (for fallback)
  */
 export function mergeConsultantData(allParsed, hotParsed, existingD) {
   const warnings = [];
   const result = [];
 
-  // Get union of all consultant names
   const allNames = new Set([
     ...Object.keys(allParsed?.consultants || {}),
     ...Object.keys(hotParsed?.consultants || {}),
@@ -201,7 +274,7 @@ export function mergeConsultantData(allParsed, hotParsed, existingD) {
     // Validate: hot meetings <= all meetings
     for (const m of Object.keys(hotM)) {
       if ((hotM[m] || 0) > (meetings[m] || 0)) {
-        warnings.push(`${name} ${m}: горячие встречи (${hotM[m]}) > все встречи (${meetings[m] || 0})`);
+        warnings.push(`${name} ${m}: горячие (${hotM[m]}) > все (${meetings[m] || 0})`);
       }
     }
 

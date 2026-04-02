@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { card } from "../utils/styles";
 import PdfDropZone from "./PdfDropZone";
 import { ConsultantPreview, AggregatePreview, ScoresPreview } from "./DataPreview";
@@ -16,13 +16,15 @@ export default function DataUpload({
   resetToDefaults,
   isCustom,
 }) {
+  // Use refs to avoid stale closure problem
+  const allParsedRef = useRef(null);
+  const hotParsedRef = useRef(null);
+
   // Section 1: Consultants
   const [allStatus, setAllStatus] = useState("idle");
   const [allFileName, setAllFileName] = useState(null);
-  const [allParsed, setAllParsed] = useState(null);
   const [hotStatus, setHotStatus] = useState("idle");
   const [hotFileName, setHotFileName] = useState(null);
-  const [hotParsed, setHotParsed] = useState(null);
   const [mergedPreview, setMergedPreview] = useState(null);
   const [mergeWarnings, setMergeWarnings] = useState([]);
 
@@ -38,6 +40,9 @@ export default function DataUpload({
   const [scPeriodStart, setScPeriodStart] = useState("");
   const [scPeriodEnd, setScPeriodEnd] = useState("");
 
+  // Debug
+  const [debugText, setDebugText] = useState(null);
+
   // General warnings
   const [generalWarnings, setGeneralWarnings] = useState([]);
 
@@ -47,13 +52,15 @@ export default function DataUpload({
     setAllStatus("parsing");
     try {
       const result = await parseConsultantPdf(file, false);
-      setAllParsed(result);
+      allParsedRef.current = result;
       setAllStatus("success");
+      if (result.rawText) {
+        setDebugText(result.rawText.substring(0, 3000));
+      }
       if (result.warnings.length > 0) {
         setGeneralWarnings((prev) => [...prev, ...result.warnings]);
       }
-      // Try merge if both are ready
-      tryMerge(result, hotParsed);
+      tryMerge();
     } catch (e) {
       setAllStatus("error");
       setGeneralWarnings((prev) => [...prev, `Ошибка парсинга: ${e.message}`]);
@@ -65,25 +72,23 @@ export default function DataUpload({
     setHotStatus("parsing");
     try {
       const result = await parseConsultantPdf(file, true);
-      setHotParsed(result);
+      hotParsedRef.current = result;
       setHotStatus("success");
       if (result.warnings.length > 0) {
         setGeneralWarnings((prev) => [...prev, ...result.warnings]);
       }
-      tryMerge(allParsed, result);
+      tryMerge();
     } catch (e) {
       setHotStatus("error");
       setGeneralWarnings((prev) => [...prev, `Ошибка парсинга: ${e.message}`]);
     }
   }
 
-  function tryMerge(allData, hotData) {
+  function tryMerge() {
+    const allData = allParsedRef.current;
+    const hotData = hotParsedRef.current;
     if (!allData && !hotData) return;
-    const { data, warnings } = mergeConsultantData(
-      allData,
-      hotData,
-      consultants
-    );
+    const { data, warnings } = mergeConsultantData(allData, hotData, consultants);
     setMergedPreview(data);
     setMergeWarnings(warnings);
   }
@@ -148,13 +153,7 @@ export default function DataUpload({
       };
       const label = `${parseInt(startParts[2], 10)}–${parseInt(endParts[2], 10)} ${ML[endParts[1]] || endParts[1]}`;
 
-      const newEntry = {
-        period,
-        label,
-        scores: scParsed.scores,
-      };
-
-      // Add to existing scores (replace if same period exists)
+      const newEntry = { period, label, scores: scParsed.scores };
       const updated = scores.filter((s) => s.period !== period);
       updated.push(newEntry);
       updated.sort((a, b) => a.period.localeCompare(b.period));
@@ -177,13 +176,7 @@ export default function DataUpload({
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {/* Warnings */}
       {generalWarnings.length > 0 && (
-        <div
-          style={{
-            ...card,
-            borderLeft: "3px solid #EF9F27",
-            background: "#fffbe6",
-          }}
-        >
+        <div style={{ ...card, borderLeft: "3px solid #EF9F27", background: "#fffbe6" }}>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "#EF9F27" }}>
             Предупреждения
           </div>
@@ -215,25 +208,9 @@ export default function DataUpload({
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>
           1. Встречи и продажи по консультантам
         </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 12,
-          }}
-        >
-          <PdfDropZone
-            label="Все встречи и продажи"
-            onFile={handleAllPdf}
-            status={allStatus}
-            fileName={allFileName}
-          />
-          <PdfDropZone
-            label="Горячие встречи и продажи"
-            onFile={handleHotPdf}
-            status={hotStatus}
-            fileName={hotFileName}
-          />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <PdfDropZone label="Все встречи и продажи" onFile={handleAllPdf} status={allStatus} fileName={allFileName} />
+          <PdfDropZone label="Горячие встречи и продажи" onFile={handleHotPdf} status={hotStatus} fileName={hotFileName} />
         </div>
 
         {mergedPreview && (
@@ -242,9 +219,7 @@ export default function DataUpload({
             {mergeWarnings.length > 0 && (
               <div style={{ marginTop: 8 }}>
                 {mergeWarnings.map((w, i) => (
-                  <div key={i} style={{ fontSize: 10, color: "#EF9F27" }}>
-                    {w}
-                  </div>
+                  <div key={i} style={{ fontSize: 10, color: "#EF9F27" }}>{w}</div>
                 ))}
               </div>
             )}
@@ -257,17 +232,34 @@ export default function DataUpload({
         )}
       </div>
 
+      {/* Debug: raw PDF text */}
+      {debugText && (
+        <details style={card}>
+          <summary style={{ fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+            Отладка: текст из PDF (первые 3000 символов)
+          </summary>
+          <pre style={{
+            fontSize: 10,
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-all",
+            marginTop: 8,
+            padding: 8,
+            background: "var(--color-background-secondary)",
+            borderRadius: 6,
+            maxHeight: 400,
+            overflow: "auto",
+          }}>
+            {debugText}
+          </pre>
+        </details>
+      )}
+
       {/* Section 2: Aggregate meetings */}
       <div style={card}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>
           2. Агрегированные встречи для прогноза
         </div>
-        <PdfDropZone
-          label="Горячие и холодные встречи (агрегат)"
-          onFile={handleAggregatePdf}
-          status={aggStatus}
-          fileName={aggFileName}
-        />
+        <PdfDropZone label="Горячие и холодные встречи (агрегат)" onFile={handleAggregatePdf} status={aggStatus} fileName={aggFileName} />
         {aggParsed && (
           <>
             <AggregatePreview hot={aggParsed.hot} cold={aggParsed.cold} />
@@ -285,55 +277,23 @@ export default function DataUpload({
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>
           3. Оценки встреч
         </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr auto",
-            gap: 12,
-            alignItems: "start",
-          }}
-        >
-          <PdfDropZone
-            label="Оценки встреч за период"
-            onFile={handleScoresPdf}
-            status={scStatus}
-            fileName={scFileName}
-          />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 12, alignItems: "start" }}>
+          <PdfDropZone label="Оценки встреч за период" onFile={handleScoresPdf} status={scStatus} fileName={scFileName} />
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div>
               <label style={{ fontSize: 11, display: "block", marginBottom: 2, color: "var(--color-text-secondary)" }}>
                 Начало периода
               </label>
-              <input
-                type="date"
-                value={scPeriodStart}
-                onChange={(e) => setScPeriodStart(e.target.value)}
-                style={{
-                  fontSize: 12,
-                  padding: "4px 8px",
-                  border: "1px solid var(--color-border-tertiary)",
-                  borderRadius: 6,
-                  background: "var(--color-background-secondary)",
-                  color: "var(--color-text-primary)",
-                }}
+              <input type="date" value={scPeriodStart} onChange={(e) => setScPeriodStart(e.target.value)}
+                style={{ fontSize: 12, padding: "4px 8px", border: "1px solid var(--color-border-tertiary)", borderRadius: 6, background: "var(--color-background-secondary)", color: "var(--color-text-primary)" }}
               />
             </div>
             <div>
               <label style={{ fontSize: 11, display: "block", marginBottom: 2, color: "var(--color-text-secondary)" }}>
                 Конец периода
               </label>
-              <input
-                type="date"
-                value={scPeriodEnd}
-                onChange={(e) => setScPeriodEnd(e.target.value)}
-                style={{
-                  fontSize: 12,
-                  padding: "4px 8px",
-                  border: "1px solid var(--color-border-tertiary)",
-                  borderRadius: 6,
-                  background: "var(--color-background-secondary)",
-                  color: "var(--color-text-primary)",
-                }}
+              <input type="date" value={scPeriodEnd} onChange={(e) => setScPeriodEnd(e.target.value)}
+                style={{ fontSize: 12, padding: "4px 8px", border: "1px solid var(--color-border-tertiary)", borderRadius: 6, background: "var(--color-background-secondary)", color: "var(--color-text-primary)" }}
               />
             </div>
           </div>
@@ -342,13 +302,8 @@ export default function DataUpload({
           <>
             <ScoresPreview scores={scParsed.scores} />
             <div style={{ marginTop: 12 }}>
-              <button
-                onClick={applyScores}
-                disabled={!scPeriodStart || !scPeriodEnd}
-                style={{
-                  ...btnStyle("#1D9E75"),
-                  opacity: !scPeriodStart || !scPeriodEnd ? 0.4 : 1,
-                }}
+              <button onClick={applyScores} disabled={!scPeriodStart || !scPeriodEnd}
+                style={{ ...btnStyle("#1D9E75"), opacity: !scPeriodStart || !scPeriodEnd ? 0.4 : 1 }}
               >
                 Добавить оценки за период
               </button>
@@ -368,17 +323,13 @@ export default function DataUpload({
             Месяцев:{" "}
             {(() => {
               const months = new Set();
-              consultants.forEach((d) =>
-                Object.keys(d.meetings || {}).forEach((m) => months.add(m))
-              );
+              consultants.forEach((d) => Object.keys(d.meetings || {}).forEach((m) => months.add(m)));
               const sorted = [...months].sort();
               return `${sorted.length} (${sorted[0] || "—"} — ${sorted[sorted.length - 1] || "—"})`;
             })()}
           </div>
           <div>Периодов оценок: {scores.length}</div>
-          <div>
-            Источник: {isCustom ? "Загруженные данные (localStorage)" : "Дефолтные данные (код)"}
-          </div>
+          <div>Источник: {isCustom ? "Загруженные данные (localStorage)" : "Дефолтные данные (код)"}</div>
         </div>
       </div>
     </div>

@@ -5,16 +5,18 @@ import KPIs from "./components/KPIs";
 import ConvChart from "./components/ConvChart";
 import StatsTable from "./components/StatsTable";
 import PConvTable from "./components/PConvTable";
+import SecondMeetingTable from "./components/SecondMeetingTable";
 import ScoresTab from "./components/ScoresTab";
 import ForecastTab from "./components/ForecastTab";
 import DataUpload from "./components/DataUpload";
 
 const ANALYTICS_TABS = [
-  { key: "conv", label: "Конверсия" },
-  { key: "teams", label: "Команды" },
-  { key: "consultants", label: "Консультанты" },
-  { key: "pconv", label: "Факт конверсий" },
-  { key: "scores", label: "Оценки встреч" },
+  { key: "conv", label: "Общая динамика" },
+  { key: "teams", label: "CR в продажу по командам" },
+  { key: "consultants", label: "CR в продажу по людям" },
+  { key: "pconv", label: "Рейтинг людей по конверсиям" },
+  { key: "second", label: "CR во вторую встречу по людям" },
+  { key: "scores", label: "Качество первой встречи" },
 ];
 
 const FILTERS = [
@@ -95,7 +97,7 @@ export default function App() {
       {/* Content */}
       {mainTab === "analytics" && (
         <>
-          {subTab !== "scores" && (
+          {subTab !== "scores" && subTab !== "second" && (
             <KPIs data={consultants} filter={filter} months={months} />
           )}
           {subTab === "conv" && (
@@ -109,6 +111,9 @@ export default function App() {
           )}
           {subTab === "pconv" && (
             <PConvTable data={consultants} />
+          )}
+          {subTab === "second" && (
+            <SecondMeetingTable data={consultants} filter={filter} months={months} />
           )}
           {subTab === "scores" && (
             <ScoresTab data={consultants} scoresData={scores} />

@@ -2,6 +2,20 @@ import { useMemo } from "react";
 import { card } from "../utils/styles";
 import { TC } from "../constants";
 
+function EmptyState() {
+  return (
+    <div style={{ ...card, marginTop: "1rem" }}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>
+        Качество первой встречи
+      </div>
+      <div style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>
+        Данные ещё не загружены. Оценки качества первых встреч появятся здесь,
+        когда будут заполнены.
+      </div>
+    </div>
+  );
+}
+
 function scoreColor(score) {
   if (score >= 70) return "#1D9E75";
   if (score >= 50) return "#EF9F27";
@@ -59,12 +73,15 @@ export default function ScoresTab({ data, scoresData }) {
       .filter(Boolean);
   }, [data, scoresData]);
 
+  if (consultants.length === 0) return <EmptyState />;
+
   return (
     <div
       style={{
         display: "grid",
         gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
         gap: "1rem",
+        marginTop: "1rem",
       }}
     >
       {consultants.map((c) => {

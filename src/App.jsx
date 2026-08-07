@@ -8,6 +8,7 @@ import PConvTable from "./components/PConvTable";
 import SecondMeetingTable from "./components/SecondMeetingTable";
 import ScoresTab from "./components/ScoresTab";
 import ForecastTab from "./components/ForecastTab";
+import ForecastDynamicTab from "./components/ForecastDynamicTab";
 import DataUpload from "./components/DataUpload";
 
 const ANALYTICS_TABS = [
@@ -19,6 +20,11 @@ const ANALYTICS_TABS = [
   { key: "scores", label: "Качество первой встречи" },
 ];
 
+const FORECAST_TABS = [
+  { key: "scenario", label: "Сценарный" },
+  { key: "dynamic", label: "По динамике встреч" },
+];
+
 const FILTERS = [
   { key: "all", label: "Все" },
   { key: "hot", label: "Горячие" },
@@ -28,6 +34,7 @@ const FILTERS = [
 export default function App() {
   const [mainTab, setMainTab] = useState("analytics");
   const [subTab, setSubTab] = useState("conv");
+  const [forecastTab, setForecastTab] = useState("scenario");
   const [filter, setFilter] = useState("all");
 
   const {
@@ -92,6 +99,17 @@ export default function App() {
             ))}
           </div>
         )}
+
+        {/* Sub-tabs for forecast */}
+        {mainTab === "forecast" && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {FORECAST_TABS.map(t => (
+              <button key={t.key} style={pill(forecastTab === t.key)} onClick={() => setForecastTab(t.key)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Content */}
@@ -121,8 +139,12 @@ export default function App() {
         </>
       )}
 
-      {mainTab === "forecast" && (
+      {mainTab === "forecast" && forecastTab === "scenario" && (
         <ForecastTab filter={filter} histHot={histHot} histCold={histCold} />
+      )}
+
+      {mainTab === "forecast" && forecastTab === "dynamic" && (
+        <ForecastDynamicTab data={consultants} filter={filter} />
       )}
 
       {mainTab === "data" && (
